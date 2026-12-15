@@ -91,7 +91,7 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 
 <script>
 'use strict';
-const VERSION = '1.0.5';
+const VERSION = '1.0.6';
 const API = 'https://api.openshock.app';
 const $ = id => document.getElementById(id);
 const MODES = [['Sound', 'Ton'], ['Vibrate', 'Vibration'], ['Shock', 'Schock']];
@@ -437,6 +437,9 @@ function setArmed(on) {
   $('armlabel').classList.toggle('on', on);
   $('modeinfo').textContent = on ? 'SCHARF · zugewiesene Geräte werden ausgelöst' : 'Simulation · nichts wird an Geräte gesendet';
   protocol(now() + (on ? ' scharf geschaltet' : ' entschärft'));
+  // Sitzungsspeicher: bleibt, solange die App offen ist (auch minimiert oder neu geladen),
+  // ist aber nach dem Schließen weg – ein frischer Start ist nie von selbst scharf
+  try { on ? sessionStorage.setItem('roulette-armed', '1') : sessionStorage.removeItem('roulette-armed') } catch {}
   warnings();
   if (on) checkHubs();
 }
@@ -502,6 +505,7 @@ async function checkUpdate(manual) {
 $('checkUpdate').onclick = () => checkUpdate(true);
 
 draw(); roster(); warnings();
+try { if (sessionStorage.getItem('roulette-armed') === '1') setArmed(true) } catch {}
 if (token()) loadDevices();
 checkUpdate(false);
 </script>
