@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application>
+        <!-- Eigene Unterklasse: ein zweiter Eintrag für androidx FileProvider
+             würde sich mit dem der App beißen -->
+        <provider
+            android:name="io.github.lucywolf.apkupdate.ApkFileProvider"
+            android:authorities="${applicationId}.apkupdate"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/apk_update_paths" />
+        </provider>
+    </application>
+</manifest>

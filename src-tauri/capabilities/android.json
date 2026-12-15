@@ -1,0 +1,6 @@
+{
+  "identifier": "android",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["apk-update:allow-install"]
+}
