@@ -51,7 +51,8 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: ${{ github.ref_type == 'tag' && format('Party Roulette {0}', github.ref_name) || '' }}
-          releaseDraft: false
+          # Erst als Entwurf: sonst sieht der Updater ein halbfertiges Release ohne latest.json
+          releaseDraft: ${{ github.ref_type == 'tag' }}
       - name: Feste Dateinamen für Installer und Download-Links
         shell: bash
         run: |
@@ -121,3 +122,12 @@ jobs:
     uses: ./.github/workflows/installer.yml
     with:
       tag: ${{ github.ref_name }}
+
+  veroeffentlichen:
+    # Erst wenn alles dranhängt, wird das Release sichtbar und zum neuesten.
+    if: github.ref_type == 'tag'
+    needs: [android, installer]
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: gh release edit "${GITHUB_REF_NAME}" --draft=false --latest --repo "${GITHUB_REPOSITORY}"
