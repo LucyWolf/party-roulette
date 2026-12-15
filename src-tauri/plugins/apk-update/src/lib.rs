@@ -20,10 +20,17 @@ async fn install<R: Runtime>(handle: State<'_, Handle<R>>, url: String) -> Resul
     if !url.starts_with("https://github.com/LucyWolf/party-roulette/releases/download/") {
         return Err("Unerwartete Download-Adresse".into());
     }
-    handle
+    // run_mobile_plugin gibt es nur in Android- und iOS-Bauten
+    #[cfg(target_os = "android")]
+    return handle
         .0
         .run_mobile_plugin::<()>("install", InstallArgs { url })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (handle, url);
+        Err("Nur auf Android".into())
+    }
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
