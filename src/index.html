@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Party Roulette</title>
+<style>
+body{background:#15151c;color:white;font:16px system-ui;text-align:center;margin:20px}
+svg{width:min(95vw,70vh);display:block;margin:auto}
+details{max-width:560px;margin:15px auto;text-align:left;background:#252333;padding:15px;border-radius:12px}
+summary{cursor:pointer;font-weight:bold}
+input,select,button{background:#383047;color:white;border:1px solid #786395;padding:9px;border-radius:7px;margin:4px;font:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+g[role=button]{cursor:pointer}
+small{color:#bcb0cf}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1b1a24;padding:12px;border-radius:8px;text-align:left;max-height:320px;overflow:auto;font-size:13px}
+#armbar{max-width:560px;margin:10px auto;display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+#armlabel{padding:9px 14px;border-radius:7px;background:#383047;border:1px solid #786395;cursor:pointer}
+#armlabel.on{background:#7a2440;border-color:#e0638a}
+#estop{background:#b3122e;border-color:#ff5a76;font-weight:bold;padding:9px 18px}
+#warnings{max-width:560px;margin:8px auto;color:#ffcf6e;font-size:14px;min-height:1em}
+.row{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid #3a3450;padding:4px 0}
+.row input{flex:1 1 120px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 6px;background:#666}
+.dot.on{background:#3ecf6e}.dot.off{background:#e0475e}
+</style>
+</head>
+<body>
+<h1>PARTY ROULETTE</h1>
+<small id="modeinfo">Simulation · nichts wird an Geräte gesendet</small>
+<div id="armbar"><label id="armlabel"><input type="checkbox" id="armed"> Geräte scharf</label><button id="estop">NOT-AUS</button></div>
+<div id="warnings" aria-live="polite"></div>
+<div id="wheel"></div>
+<p id="feedback" aria-live="polite"></p>
+<p><small>Mitte antippen: würfeln · Spieler antippen: gezielt auswählen</small></p>
+
+<details open><summary>OpenShock-Verbindung</summary>
+<p>API-Token (braucht <code>shockers.use</code> zum Auslösen):</p>
+<input id="osToken" type="password" autocomplete="off" style="width:90%">
+<label><input type="checkbox" id="keepToken"> Token auf diesem Gerät merken</label><br>
+<button id="osLoad">Geräte einlesen</button>
+<pre id="osStatus" aria-live="polite">Nicht verbunden</pre>
+</details>
+
+<details><summary>Spieler</summary>
+<div id="roster"></div>
+<input id="newname" placeholder="Spielername"><button id="add">Hinzufügen</button>
+<p><small>„Test" schickt dem Gerät eine kurze Vibration (50 %, 1 s) – auch wenn „scharf" aus ist.</small></p>
+</details>
+
+<details><summary>Einstellungen</summary>
+Min. Stärke <input id="lo" type="number" min="0" max="100" value="10"> %<br>
+Max. Stärke <input id="hi" type="number" min="0" max="100" value="50"> %<hr>
+Min. Dauer <input id="dlo" type="number" min="0.3" max="60" step="0.1" value="1"> s<br>
+Max. Dauer <input id="dhi" type="number" min="0.3" max="60" step="0.1" value="2"> s<hr>
+<label for="allchance">Trefferwahrscheinlichkeit ALLE: <output id="chanceval">5</output> %</label><br>
+<input id="allchance" type="range" min="0" max="100" step="1" value="5" style="width:90%;accent-color:#9663e0"><br>
+<small id="individualchance"></small><hr>
+<small>Grenzen, die im OpenShock-Konto für ein Gerät oder eine Freigabe eingestellt sind, gelten zusätzlich – der Server kappt darauf.</small>
+</details>
+
+<details><summary>Protokoll (Diagnose)</summary>
+<p><small>Jede Runde: wer dran war, ob gesendet wurde und was der Server geantwortet hat.</small></p>
+<pre id="protocol">Noch keine Runde.</pre>
+<button id="copyProtocol">Protokoll kopieren</button><button id="clearProtocol">Leeren</button>
+<p><small>Rohdaten (alle Anfragen):</small></p>
+<pre id="debug">Noch keine Anfrage.</pre>
+<button id="copyDebug">Rohdaten kopieren</button>
+</details>
+<p><small id="version">Party Roulette</small></p>
+
+<script>
+'use strict';
+const VERSION = '1.0.0';
+const API = 'https://api.openshock.app';
+const $ = id => document.getElementById(id);
+const MODES = [['Sound', 'Ton'], ['Vibrate', 'Vibration'], ['Shock', 'Schock']];
+const MODE_LABEL = Object.fromEntries(MODES);
+const LEGACY = { sound: 'Sound', vibrate: 'Vibrate' };
+const normMode = m => LEGACY[m] || (MODES.some(x => x[0] === m) ? m : 'Vibrate');
+
+let ps = Array.from({ length: 6 }, (_, i) => ({ name: 'Spieler ' + (i + 1), dev: '', mode: 'Vibrate' }));
+let r = -2, s = 0, duration = 0, busy = false;
+let devices = [];          // {id,name,hub,hubId,paused}
+let hubOnline = {};        // hubId -> true/false/undefined
+let roundNo = 0, protocolLines = [], debugLines = [];
+
+$('version').textContent = 'Party Roulette ' + VERSION;
+
+/* ---------- Speichern ---------- */
+try {
+  const saved = JSON.parse(localStorage.getItem('roulette-v10') || 'null');
+  if (Array.isArray(saved)) ps = saved.slice(0, 6).filter(p => typeof p.name === 'string')
+    .map(p => ({ name: p.name, dev: typeof p.dev === 'string' ? p.dev : '', mode: normMode(p.mode) }));
+} catch {}
+function save() { try { localStorage.setItem('roulette-v10', JSON.stringify(ps)) } catch {} }
+
+const settingIds = ['lo', 'hi', 'dlo', 'dhi', 'allchance'];
+try {
+  const cfg = JSON.parse(localStorage.getItem('roulette-settings-v12') || '{}');
+  for (const id of settingIds) if (typeof cfg[id] === 'string') $(id).value = cfg[id];
+} catch {}
+function saveSettings() { try { localStorage.setItem('roulette-settings-v12', JSON.stringify(Object.fromEntries(settingIds.map(id => [id, $(id).value])))) } catch {} }
+for (const id of settingIds) $(id).addEventListener('change', saveSettings);
+
+try {
+  const t = localStorage.getItem('roulette-token');
+  if (t) { $('osToken').value = t; $('keepToken').checked = true; }
+} catch {}
+function storeToken() {
+  try {
+    if ($('keepToken').checked && token()) localStorage.setItem('roulette-token', token());
+    else localStorage.removeItem('roulette-token');
+  } catch {}
+}
+$('keepToken').onchange = storeToken;
+$('osToken').onchange = storeToken;
+
+/* ---------- Protokoll ---------- */
+const now = () => new Date().toLocaleTimeString('de-DE');
+function token() { return $('osToken').value.trim() }
+function scrub(x) { const t = token(); let v = String(x); return t ? v.split(t).join('[TOKEN]') : v }
+function debug(x) {
+  debugLines.push(scrub(x)); if (debugLines.length > 300) debugLines = debugLines.slice(-300);
+  $('debug').textContent = debugLines.join('\n'); $('debug').scrollTop = 1e9;
+}
+function protocol(x) {
+  protocolLines.push(scrub(x)); if (protocolLines.length > 300) protocolLines = protocolLines.slice(-300);
+  $('protocol').textContent = protocolLines.join('\n'); $('protocol').scrollTop = 1e9;
+}
+async function copyText(text, btn) {
+  const old = btn.textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = 'Kopiert'; }
+  catch { btn.textContent = 'Kopieren ging nicht – Text markieren'; }
+  setTimeout(() => btn.textContent = old, 2000);
+}
+$('copyProtocol').onclick = () => copyText('Party Roulette ' + VERSION + '\n' + protocolLines.join('\n') + '\n\n--- Rohdaten ---\n' + debugLines.join('\n'), $('copyProtocol'));
+$('copyDebug').onclick = () => copyText(debugLines.join('\n'), $('copyDebug'));
+$('clearProtocol').onclick = () => { protocolLines = []; debugLines = []; $('protocol').textContent = 'Geleert.'; $('debug').textContent = ''; };
+
+/* ---------- API ---------- */
+async function api(method, path, body) {
+  const t = token(); if (!t) throw new Error('Kein Token eingegeben');
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000), start = performance.now();
+  debug(now() + ' ' + method + ' ' + path + (body ? ' ' + JSON.stringify(body) : ''));
+  try {
+    const res = await fetch(API + path, {
+      method, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
+      headers: { 'Open-Shock-Token': t, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const text = await res.text();
+    debug('  → HTTP ' + res.status + ' (' + Math.round(performance.now() - start) + ' ms) ' + text.slice(0, 2000));
+    return { ok: res.ok, status: res.status, text, ms: Math.round(performance.now() - start) };
+  } catch (e) {
+    debug('  → Fehler ' + e.name + ': ' + e.message + ' (' + Math.round(performance.now() - start) + ' ms)');
+    throw e;
+  } finally { clearTimeout(timer) }
+}
+function problemTitle(text) { try { const j = JSON.parse(text); return j.title || j.message || j.type || '' } catch { return '' } }
+function explain(status, text) {
+  const t = problemTitle(text);
+  const hint = status === 401 ? 'Token ungültig' : status === 403 ? 'Token ohne shockers.use oder keine Freigabe'
+    : status === 412 ? 'Gerät pausiert' : status === 404 ? 'Gerät nicht gefunden' : status === 429 ? 'zu viele Anfragen' : '';
+  return 'HTTP ' + status + (t ? ' ' + t : '') + (hint ? ' (' + hint + ')' : '');
+}
+
+/* Auslösen: POST /2/shockers/control – Typ Stop|Shock|Vibrate|Sound, Stärke 0–100, Dauer 300–65535 ms */
+async function sendControl(shocks) {
+  try {
+    const res = await api('POST', '/2/shockers/control', { shocks, customName: 'Party Roulette' });
+    return { ok: res.ok, msg: res.ok ? 'angenommen (HTTP ' + res.status + ', ' + res.ms + ' ms)' : explain(res.status, res.text) };
+  } catch (e) {
+    return { ok: false, msg: e.name === 'AbortError' ? 'keine Antwort nach 15 s' : 'nicht erreichbar: ' + e.message };
+  }
+}
+
+/* Hub online? GET /1/devices/{hub}/lcg – 200 online, 404 Device.NotOnline offline */
+async function checkHubs() {
+  if (!token() || !devices.length) return;
+  const hubs = [...new Set(devices.map(d => d.hubId))];
+  for (const id of hubs) {
+    try {
+      const res = await api('GET', '/1/devices/' + encodeURIComponent(id) + '/lcg');
+      if (res.ok) hubOnline[id] = true;
+      else if (res.status === 404 && res.text.includes('NotOnline')) hubOnline[id] = false;
+      else hubOnline[id] = undefined;
+    } catch { hubOnline[id] = undefined }
+  }
+  roster(); warnings();
+}
+setInterval(() => { if ($('armed').checked) checkHubs() }, 30000);
+
+async function loadDevices() {
+  const out = $('osStatus'), btn = $('osLoad');
+  if (!token()) { out.textContent = 'Bitte Token eingeben.'; return; }
+  storeToken();
+  btn.disabled = true; out.textContent = 'Verbindung wird geprüft …';
+  try {
+    const res = await api('GET', '/1/shockers/own');
+    if (!res.ok) { devices = []; out.textContent = explain(res.status, res.text); return; }
+    const data = JSON.parse(res.text).data;
+    if (!Array.isArray(data)) throw new Error('Unerwartetes Antwortformat');
+    devices = data.flatMap(h => Array.isArray(h.shockers) ? h.shockers.filter(d => typeof d.id === 'string')
+      .map(d => ({ id: d.id, name: String(d.name || 'Unbenannt'), hub: String(h.name || 'Hub'), hubId: String(h.id || ''), paused: d.isPaused === true })) : []);
+    out.textContent = devices.length + ' Gerät(e): ' + devices.map(d => d.name + (d.paused ? ' (pausiert)' : '')).join(', ');
+    protocol(now() + ' Geräte eingelesen: ' + devices.length);
+    await checkHubs();
+  } catch (e) {
+    devices = [];
+    out.textContent = 'Verbindung fehlgeschlagen: ' + e.message;
+  } finally { btn.disabled = false; roster(); warnings(); }
+}
+$('osLoad').onclick = loadDevices;
+
+/* ---------- Warum würde ein Spieler nichts spüren? ---------- */
+function whyNot(p) {
+  if (!$('armed').checked) return 'nicht scharf';
+  if (!p.dev) return 'kein Gerät zugewiesen';
+  const d = devices.find(x => x.id === p.dev);
+  if (!d) return devices.length ? 'Gerät nicht in der Liste' : 'Geräte nicht eingelesen';
+  if (d.paused) return 'Gerät pausiert';
+  if (!token()) return 'kein Token';
+  return '';
+}
+function warnings() {
+  const w = [];
+  if ($('armed').checked) {
+    const no = ps.filter(p => whyNot(p));
+    if (no.length) w.push('Ohne Wirkung: ' + no.map(p => p.name + ' (' + whyNot(p) + ')').join(', '));
+    const off = [...new Set(ps.map(p => devices.find(d => d.id === p.dev)).filter(d => d && hubOnline[d.hubId] === false).map(d => d.hub))];
+    if (off.length) w.push('Hub offline: ' + off.join(', '));
+    const lo = Math.min(Number($('lo').value) || 0, Number($('hi').value) || 0);
+    if (lo === 0) w.push('Min. Stärke ist 0 % – dann passiert nichts.');
+  }
+  $('warnings').textContent = w.join(' · ');
+}
+
+/* ---------- Rad ---------- */
+const ns = 'http://www.w3.org/2000/svg';
+function draw() {
+  const root = $('wheel'); root.replaceChildren();
+  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 340 340'); root.append(svg);
+  const el = (tag, attrs, parent = svg) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent.append(e); return e };
+  const txt = (g, x, y, t, size, fill) => { el('text', { x, y, fill, 'font-size': size, 'text-anchor': 'middle', 'font-weight': 'bold', 'pointer-events': 'none' }, g).textContent = t };
+  const click = (g, fn) => { g.setAttribute('role', 'button'); g.setAttribute('tabindex', '0'); g.onclick = fn; g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn() } } };
+  el('circle', { cx: 170, cy: 170, r: 159, fill: '#20202a', stroke: '#655080', 'stroke-width': 2 });
+  ps.forEach((p, i) => {
+    const a = i * 2 * Math.PI / ps.length - Math.PI / 2, d = Math.PI / ps.length, active = r === i || r === -1;
+    const g = el('g', {}), fill = active ? '#8656d9' : i % 2 ? '#252535' : '#30263e';
+    if (ps.length === 1) el('circle', { cx: 170, cy: 170, r: 151, fill }, g);
+    else el('path', { d: `M170 170 L${170 + 151 * Math.cos(a - d)} ${170 + 151 * Math.sin(a - d)} A151 151 0 0 1 ${170 + 151 * Math.cos(a + d)} ${170 + 151 * Math.sin(a + d)} Z`, fill, stroke: '#15151c', 'stroke-width': 3 }, g);
+    const l = el('g', { transform: `translate(${170 + 108 * Math.cos(a)},${170 + 108 * Math.sin(a)})`, 'pointer-events': 'none' }, g);
+    const label = p.name.slice(0, 20), size = Math.min(16, Math.min(76, 190 * Math.sin(d)) / (Math.max(1, label.length) * 0.58));
+    txt(l, 0, size * .34, label, Math.max(5, size), 'white');
+    click(g, () => choose(i));
+  });
+  const g = el('g', {});
+  el('circle', { cx: 170, cy: 170, r: 65, fill: r === -1 ? '#7545be' : '#15151c', stroke: '#b48af7', 'stroke-width': 2.5 }, g);
+  const centerName = r === -2 ? 'START' : r === -1 ? 'ALLE' : ps[r]?.name.slice(0, 20) || '';
+  txt(g, 170, 145, centerName, Math.min(19, 105 / (Math.max(1, centerName.length) * .58)), 'white');
+  txt(g, 170, 175, busy ? '…' : r === -2 ? '? %' : s + ' %', 27, '#e1caff');
+  txt(g, 170, 199, busy || r === -2 ? '' : duration.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' s', 15, '#e1caff');
+  click(g, roll);
+}
+
+/* ---------- Ton am Gerät selbst (Simulation) ---------- */
+let audioCtx;
+function prepareTone() { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume().catch(() => {}) } catch {} }
+function localTone() {
+  try {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.frequency.value = 660; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.25);
+  } catch {}
+}
+
+/* ---------- Spiel ---------- */
+function readDuration(id) { const v = Number($(id).value); return Number.isFinite(v) ? Math.max(0.3, Math.min(60, Math.round(v * 10) / 10)) : 1 }
+
+async function choose(i) {
+  if (busy) return;
+  prepareTone();
+  const a = Math.max(0, Math.min(100, Number($('lo').value) || 0)), b = Math.max(0, Math.min(100, Number($('hi').value) || 0));
+  r = i; s = Math.floor(Math.min(a, b) + Math.random() * (Math.abs(a - b) + 1));
+  const x = readDuration('dlo'), y = readDuration('dhi');
+  duration = Math.round((Math.min(x, y) + Math.random() * Math.abs(x - y)) * 10) / 10;
+  draw();
+  const selected = i === -1 ? ps : [ps[i]];
+  const sendable = selected.filter(p => !whyNot(p));
+  roundNo++;
+  protocol(`#${roundNo} ${now()} ${i === -1 ? 'ALLE' : ps[i].name} · ${s} % · ${duration.toLocaleString('de-DE')} s`);
+  for (const p of selected) if (!sendable.includes(p)) protocol(`   ${p.name}: ${MODE_LABEL[p.mode]} – NICHT gesendet (${whyNot(p)})`);
+  $('feedback').textContent = selected.map(p => p.name + ': ' + MODE_LABEL[p.mode] + (sendable.includes(p) ? ' → Gerät' : ' (lokal)')).join(' · ');
+  if (selected.length > sendable.length) { localTone(); try { navigator.vibrate?.(200) } catch {} }
+  if (!sendable.length) return;
+  if (s === 0) protocol('   Hinweis: Stärke 0 % – das Gerät tut dabei nichts.');
+  const shocks = sendable.map(p => ({ id: p.dev, type: p.mode, intensity: s, duration: Math.round(duration * 1000), exclusive: true }));
+  const res = await sendControl(shocks);
+  for (const p of sendable) {
+    const d = devices.find(x => x.id === p.dev);
+    const off = d && hubOnline[d.hubId] === false ? ' · Hub war zuletzt OFFLINE' : '';
+    protocol(`   ${p.name}: ${MODE_LABEL[p.mode]} → ${d ? d.name : p.dev}: ${res.msg}${off}`);
+  }
+  $('feedback').textContent += res.ok ? '' : ' · FEHLER: ' + res.msg;
+}
+
+function roll() {
+  if (busy || !ps.length) return;
+  prepareTone(); busy = true;
+  const n = ps.length, final = Math.random() < Number($('allchance').value) / 100 ? -1 : Math.floor(Math.random() * n);
+  const start = r >= 0 ? r : 0, offset = final < 0 ? 0 : (final - start + n) % n, total = 2 * n + offset;
+  let t = 0;
+  (function step() {
+    r = (start + t) % n; draw();
+    if (t++ < total) setTimeout(step, Math.max(18, Math.min(55, 900 / total)));
+    else { busy = false; choose(final) }
+  })();
+}
+
+function updateChance() {
+  const v = Number($('allchance').value);
+  $('chanceval').textContent = v;
+  $('individualchance').textContent = ps.length ? 'Pro Spieler: ' + ((100 - v) / ps.length).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' %' : 'Keine Spieler';
+}
+$('allchance').oninput = updateChance;
+
+/* ---------- Spielerliste ---------- */
+function roster() {
+  updateChance();
+  $('add').disabled = ps.length >= 6;
+  $('add').textContent = ps.length >= 6 ? '6 Spieler erreicht' : 'Hinzufügen (' + ps.length + '/6)';
+  const root = $('roster'); root.replaceChildren();
+  ps.forEach((p, i) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const dot = document.createElement('span'); dot.className = 'dot';
+    const dev = devices.find(d => d.id === p.dev);
+    if (dev) { const on = hubOnline[dev.hubId]; dot.classList.add(on === true ? 'on' : on === false ? 'off' : 'x'); dot.title = on === true ? 'Hub online' : on === false ? 'Hub offline' : 'Hub-Status unbekannt'; }
+    else dot.title = 'kein Gerät';
+    const name = document.createElement('input'); name.value = p.name;
+    name.onchange = () => { if (busy) { name.value = p.name; return } p.name = name.value.trim() || p.name; save(); draw(); warnings() };
+    const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Gerät für ' + p.name);
+    sel.add(new Option('Kein Gerät', ''));
+    for (const d of devices) {
+      const st = hubOnline[d.hubId] === false ? ' – offline' : '';
+      const o = new Option(d.name + ' · ' + d.hub + (d.paused ? ' (pausiert)' : '') + st, d.id);
+      o.disabled = d.paused || ps.some((q, k) => k !== i && q.dev === d.id); sel.add(o);
+    }
+    if (p.dev && !dev) sel.add(new Option('Gespeichertes Gerät (nicht geladen)', p.dev));
+    sel.value = p.dev;
+    sel.onchange = () => { p.dev = sel.value; save(); roster(); warnings() };
+    const mode = document.createElement('select'); mode.setAttribute('aria-label', 'Art für ' + p.name);
+    for (const [v, l] of MODES) mode.add(new Option(l, v));
+    mode.value = p.mode; mode.onchange = () => { p.mode = mode.value; save() };
+    const test = document.createElement('button'); test.textContent = 'Test'; test.disabled = !dev || dev.paused;
+    test.onclick = async () => {
+      test.disabled = true;
+      const res = await sendControl([{ id: p.dev, type: 'Vibrate', intensity: 50, duration: 1000, exclusive: true }]);
+      protocol(`TEST ${now()} ${p.name} → ${dev.name}: Vibration 50 % 1 s: ${res.msg}`);
+      test.textContent = res.ok ? 'Test ✓' : 'Test ✗'; test.title = res.msg;
+      setTimeout(() => { test.textContent = 'Test'; test.disabled = false }, 2500);
+    };
+    const del = document.createElement('button'); del.textContent = '×'; del.setAttribute('aria-label', p.name + ' entfernen');
+    del.onclick = () => { if (busy) return; ps.splice(i, 1); save(); r = -2; roster(); draw(); warnings() };
+    row.append(dot, name, sel, mode, test, del); root.append(row);
+  });
+}
+$('add').onclick = () => {
+  if (busy || ps.length >= 6) return;
+  const name = $('newname').value.trim(); if (!name) return;
+  ps.push({ name, dev: '', mode: 'Vibrate' }); $('newname').value = '';
+  save(); r = -2; roster(); draw(); warnings();
+};
+$('newname').onkeydown = e => { if (e.key === 'Enter') $('add').click() };
+
+/* ---------- Scharf / Not-Aus ---------- */
+function setArmed(on) {
+  $('armed').checked = on;
+  $('armlabel').classList.toggle('on', on);
+  $('modeinfo').textContent = on ? 'SCHARF · zugewiesene Geräte werden ausgelöst' : 'Simulation · nichts wird an Geräte gesendet';
+  protocol(now() + (on ? ' scharf geschaltet' : ' entschärft'));
+  warnings();
+  if (on) checkHubs();
+}
+$('armed').onchange = () => setArmed($('armed').checked);
+$('estop').onclick = async () => {
+  setArmed(false);
+  const ids = [...new Set(ps.map(p => p.dev).filter(id => id && devices.some(d => d.id === id)))];
+  if (!ids.length || !token()) { protocol(now() + ' NOT-AUS: entschärft (keine Geräte zum Stoppen)'); return; }
+  const res = await sendControl(ids.map(id => ({ id, type: 'Stop', intensity: 0, duration: 300, exclusive: true })));
+  protocol(now() + ' NOT-AUS an ' + ids.length + ' Gerät(e): ' + res.msg);
+  $('osStatus').textContent = 'Not-Aus: ' + res.msg;
+};
+for (const id of ['lo', 'hi']) $(id).addEventListener('input', warnings);
+
+draw(); roster(); warnings();
+if (token()) loadDevices();
+</script>
+</body>
+</html>

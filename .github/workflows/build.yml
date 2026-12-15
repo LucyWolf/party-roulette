@@ -1,0 +1,98 @@
+name: Bauen
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Versionsnummern abgleichen
+        run: |
+          P=$(node -p "require('./package.json').version")
+          C=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)
+          H=$(grep -oP "const VERSION = '\K[^']+" src/index.html)
+          echo "package.json=$P Cargo.toml=$C index.html=$H"
+          [ "$P" = "$C" ] && [ "$P" = "$H" ] || { echo "Versionen passen nicht zusammen"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$P" ]; then echo "Tag ${GITHUB_REF_NAME} ≠ v$P"; exit 1; fi
+          echo "v=$P" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm install --no-audit --no-fund
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('Party Roulette {0}', github.ref_name) || '' }}
+          releaseDraft: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/nsis/*.exe
+
+  android:
+    needs: [version, desktop]
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "ndk;${NDK_VERSION}" >/dev/null && echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri android init --ci
+      - name: Signatur einrichten
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          A=src-tauri/gen/android
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          printf 'keyAlias=partyroulette\npassword=%s\nstoreFile=%s\n' "$PASSWORD" "$RUNNER_TEMP/upload.jks" > $A/keystore.properties
+          python3 tools/android_signatur.py $A/app/build.gradle.kts
+      - run: npx tauri android build --apk --target aarch64 --target armv7
+      - name: APK benennen
+        run: |
+          mkdir out
+          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)" "out/Party-Roulette_${{ needs.version.outputs.v }}_android.apk"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/*.apk }
+      - if: github.ref_type == 'tag'
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: gh release upload "${GITHUB_REF_NAME}" out/*.apk --clobber
