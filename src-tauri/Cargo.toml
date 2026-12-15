@@ -12,6 +12,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# generate_context! braucht es, sobald Plugins Einstellungen in tauri.conf.json haben
+serde_json = "1"
 
 [profile.release]
 strip = true
