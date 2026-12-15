@@ -52,6 +52,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: ${{ github.ref_type == 'tag' && format('Party Roulette {0}', github.ref_name) || '' }}
           releaseDraft: false
+      - name: Feste Dateinamen für Installer und Download-Links
+        shell: bash
+        run: |
+          B=src-tauri/target/release/bundle
+          mkdir -p fest
+          if [ "$RUNNER_OS" = Linux ]; then cp $B/appimage/*.AppImage fest/party-roulette-linux.AppImage
+          else cp $B/nsis/*-setup.exe fest/party-roulette-setup.exe; fi
+          ( cd fest && for f in *; do sha256sum "$f" > "$f.sha256"; done )
+          ls -l fest
+          if [ "$GITHUB_REF_TYPE" = tag ]; then gh release upload "$GITHUB_REF_NAME" fest/* --clobber; fi
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
@@ -102,3 +113,11 @@ jobs:
       - if: github.ref_type == 'tag'
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: gh release upload "${GITHUB_REF_NAME}" out/*.apk --clobber
+
+  installer:
+    # Linux-Doppelklick-Installer wie in den anderen Projekten (installer.yml)
+    if: github.ref_type == 'tag'
+    needs: desktop
+    uses: ./.github/workflows/installer.yml
+    with:
+      tag: ${{ github.ref_name }}

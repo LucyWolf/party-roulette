@@ -4,14 +4,14 @@ Glücksrad für bis zu sechs Spieler, das ausgeloste Spieler über [OpenShock](h
 auslöst – als Ton, Vibration oder Schock. Läuft als Programm unter Linux und Windows und als
 Android-App.
 
-## Herunterladen
+## Herunterladen und installieren
 
 Unter [Releases](../../releases):
 
 | System | Datei |
 |---|---|
-| Linux | `.AppImage` (ausführbar machen, starten) oder `.deb` |
-| Windows | `…_x64-setup.exe` |
+| Linux | `party-roulette-installer.desktop` doppelklicken (bei manchen Desktops erst „Ausführen erlauben"). Installiert nach `~/.local/share`, mit Menüeintrag; nochmal starten = aktualisieren oder entfernen. Alternativ die Varianten für Arch/Debian/Fedora oder direkt das `.AppImage`. |
+| Windows | `party-roulette-setup.exe` |
 | Android | `…_android.apk` (Installation aus unbekannten Quellen erlauben) |
 
 ## Updates
