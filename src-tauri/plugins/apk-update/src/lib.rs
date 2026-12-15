@@ -5,10 +5,12 @@
 use serde::Serialize;
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
-    Manager, Runtime, State,
+    Manager, State, Wry,
 };
 
-struct Handle<R: Runtime>(PluginHandle<R>);
+// Feste Laufzeit (Wry): mit einem Typparameter kann der Compiler ihn am PC
+// nicht ableiten, weil dort der Android-Zweig wegfällt.
+struct Handle(PluginHandle<Wry>);
 
 #[derive(Serialize)]
 struct InstallArgs {
@@ -16,7 +18,7 @@ struct InstallArgs {
 }
 
 #[tauri::command]
-async fn install<R: Runtime>(handle: State<'_, Handle<R>>, url: String) -> Result<(), String> {
+async fn install(handle: State<'_, Handle>, url: String) -> Result<(), String> {
     if !url.starts_with("https://github.com/LucyWolf/party-roulette/releases/download/") {
         return Err("Unerwartete Download-Adresse".into());
     }
@@ -29,11 +31,11 @@ async fn install<R: Runtime>(handle: State<'_, Handle<R>>, url: String) -> Resul
     #[cfg(not(target_os = "android"))]
     {
         let _ = (handle, url);
-        Err("Nur auf Android".into())
+        Err(String::from("Nur auf Android"))
     }
 }
 
-pub fn init<R: Runtime>() -> TauriPlugin<R> {
+pub fn init() -> TauriPlugin<Wry> {
     Builder::new("apk-update")
         .invoke_handler(tauri::generate_handler![install])
         .setup(|_app, _api| {
