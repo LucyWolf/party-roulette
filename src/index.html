@@ -40,6 +40,8 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 .panel{position:fixed;inset:0;z-index:10;background:#15151c;overflow:auto;padding:12px 12px 40px}
 .panel[hidden]{display:none}
 .panel-head{max-width:560px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:#15151c;padding:6px 0;z-index:1}
+#autoBtn.on{background:#2f5a3a;border-color:#5fd48a}
+#autoInfo{color:#bcb0cf;font-size:14px;min-height:1em}
 #warnings{max-width:560px;margin:8px auto;color:#ffcf6e;font-size:14px;min-height:1em}
 .row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.3fr) auto auto auto;align-items:center;border-bottom:1px solid #3a3450;padding:4px 0}
 .row input,.row select{min-width:0}
@@ -52,7 +54,8 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 <h1>PARTY ROULETTE<small id="vtag"></small></h1>
 <div id="update" aria-live="polite"></div>
 <small id="modeinfo">Simulation · nichts wird an Geräte gesendet</small>
-<div id="armbar"><label id="armlabel"><input type="checkbox" id="armed"> Geräte scharf</label><button id="estop">NOT-AUS</button></div>
+<div id="armbar"><label id="armlabel"><input type="checkbox" id="armed"> Geräte scharf</label><button id="autoBtn">⏱ Auto aus</button><button id="estop">NOT-AUS</button></div>
+<div id="autoInfo" aria-live="off"></div>
 <div id="warnings" aria-live="polite"></div>
 <div id="wheel"></div>
 <p id="feedback" aria-live="polite"></p>
@@ -80,7 +83,10 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 <div class="dual"><div>Stärke: <b id="sLabel"></b></div>
 <div class="dual-track"><div class="dual-fill" id="sFill"></div><input type="range" id="lo" min="0" max="100" step="1" value="10" aria-label="Min. Stärke"><input type="range" id="hi" min="0" max="100" step="1" value="50" aria-label="Max. Stärke"></div></div>
 <div class="dual"><div>Dauer: <b id="dLabel"></b></div>
-<div class="dual-track"><div class="dual-fill" id="dFill"></div><input type="range" id="dlo" min="0.3" max="30" step="0.1" value="1" aria-label="Min. Dauer"><input type="range" id="dhi" min="0.3" max="30" step="0.1" value="2" aria-label="Max. Dauer"></div></div><hr>
+<div class="dual-track"><div class="dual-fill" id="dFill"></div><input type="range" id="dlo" min="0.3" max="30" step="0.1" value="1" aria-label="Min. Dauer"><input type="range" id="dhi" min="0.3" max="30" step="0.1" value="2" aria-label="Max. Dauer"></div></div>
+<div class="dual"><div>Automatisch drehen alle: <b id="aLabel"></b></div>
+<div class="dual-track"><div class="dual-fill" id="aFill"></div><input type="range" id="alo" min="5" max="600" step="5" value="30" aria-label="Kürzester Abstand"><input type="range" id="ahi" min="5" max="600" step="5" value="60" aria-label="Längster Abstand"></div>
+<small>Zufällig in diesem Bereich, gezählt ab dem Ende der vorigen Runde. Ein- und ausschalten mit „⏱ Auto" auf der Startseite.</small></div><hr>
 <label for="allchance">Trefferwahrscheinlichkeit ALLE: <output id="chanceval">5</output> %</label><br>
 <input id="allchance" type="range" min="0" max="100" step="1" value="5" style="width:90%;accent-color:#9663e0"><br>
 <small id="individualchance"></small><hr>
@@ -101,7 +107,7 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 
 <script>
 'use strict';
-const VERSION = '1.0.7';
+const VERSION = '1.0.8';
 const API = 'https://api.openshock.app';
 const $ = id => document.getElementById(id);
 const MODES = [['Sound', 'Ton'], ['Vibrate', 'Vibration'], ['Shock', 'Schock']];
@@ -127,7 +133,7 @@ try {
 } catch {}
 function save() { try { localStorage.setItem('roulette-v10', JSON.stringify(ps)) } catch {} }
 
-const settingIds = ['lo', 'hi', 'dlo', 'dhi', 'allchance'];
+const settingIds = ['lo', 'hi', 'dlo', 'dhi', 'allchance', 'alo', 'ahi'];
 try {
   const cfg = JSON.parse(localStorage.getItem('roulette-settings-v12') || '{}');
   for (const id of settingIds) if (typeof cfg[id] === 'string') $(id).value = cfg[id];
@@ -151,6 +157,8 @@ function dual(loId, hiId, fillId, labelId, fmt) {
   update();
 }
 dual('lo', 'hi', 'sFill', 'sLabel', v => v + ' %');
+const fmtSec = v => { v = Number(v); return v < 60 ? v + ' s' : Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0') + ' min' };
+dual('alo', 'ahi', 'aFill', 'aLabel', fmtSec);
 dual('dlo', 'dhi', 'dFill', 'dLabel', v => Number(v).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s');
 
 try {
@@ -353,6 +361,7 @@ async function choose(i) {
   const x = readDuration('dlo'), y = readDuration('dhi');
   duration = Math.round((Math.min(x, y) + Math.random() * Math.abs(x - y)) * 10) / 10;
   startCountdown(duration);
+  if (autoOn) scheduleAuto();
   const selected = i === -1 ? ps : [ps[i]];
   const sendable = selected.filter(p => !whyNot(p));
   roundNo++;
@@ -455,6 +464,7 @@ function setArmed(on) {
 }
 $('armed').onchange = () => setArmed($('armed').checked);
 $('estop').onclick = async () => {
+  setAuto(false);
   setArmed(false);
   const ids = [...new Set(ps.map(p => p.dev).filter(id => id && devices.some(d => d.id === id)))];
   if (!ids.length || !token()) { protocol(now() + ' NOT-AUS: entschärft (keine Geräte zum Stoppen)'); return; }
@@ -513,6 +523,33 @@ async function checkUpdate(manual) {
   }
 }
 $('checkUpdate').onclick = () => checkUpdate(true);
+
+/* ---------- Automatisch drehen ----------
+   Nächste Runde = Ende der laufenden Dauer + Zufallsabstand aus dem Regler.
+   Beim Start immer aus: von selbst losdrehen soll nichts. */
+let autoOn = false, autoNext = Infinity;
+function scheduleAuto() {
+  const a = Number($('alo').value), b = Number($('ahi').value);
+  const gap = Math.round(Math.min(a, b) + Math.random() * Math.abs(b - a));
+  autoNext = Math.max(performance.now(), countdownEnd) + gap * 1000;
+}
+function setAuto(on) {
+  autoOn = on;
+  $('autoBtn').classList.toggle('on', on);
+  $('autoBtn').textContent = on ? '⏱ Auto an' : '⏱ Auto aus';
+  if (on) scheduleAuto(); else autoNext = Infinity;
+  protocol(now() + (on ? ' Auto-Drehen an' : ' Auto-Drehen aus'));
+  autoTick();
+}
+function autoTick() {
+  if (!autoOn) { $('autoInfo').textContent = ''; return; }
+  if (busy) { $('autoInfo').textContent = 'Auto: dreht …'; return; }
+  const left = (autoNext - performance.now()) / 1000;
+  if (left <= 0) { autoNext = Infinity; roll(); return; }
+  $('autoInfo').textContent = 'Auto: nächste Runde in ' + fmtSec(Math.ceil(left));
+}
+$('autoBtn').onclick = () => setAuto(!autoOn);
+setInterval(autoTick, 250);
 
 /* ---------- Einstellungen als eigene Ebene über dem Rad ---------- */
 function showSettings(on) { $('settings').hidden = !on; if (!on) { draw(); warnings(); } }
