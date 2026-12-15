@@ -35,6 +35,11 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 .dual-track input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:22px;height:22px;margin-top:6px;border-radius:50%;background:#b48af7;border:2px solid #fff;cursor:pointer}
 .dual-track input::-moz-range-track{background:none}
 .dual-track input::-moz-range-thumb{pointer-events:auto;width:18px;height:18px;border-radius:50%;background:#b48af7;border:2px solid #fff;cursor:pointer}
+#openSettings{position:fixed;top:12px;right:12px;z-index:5;font-weight:bold}
+@media (max-width:640px){h1{margin-top:48px}}
+.panel{position:fixed;inset:0;z-index:10;background:#15151c;overflow:auto;padding:12px 12px 40px}
+.panel[hidden]{display:none}
+.panel-head{max-width:560px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:#15151c;padding:6px 0;z-index:1}
 #warnings{max-width:560px;margin:8px auto;color:#ffcf6e;font-size:14px;min-height:1em}
 .row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.3fr) auto auto auto;align-items:center;border-bottom:1px solid #3a3450;padding:4px 0}
 .row input,.row select{min-width:0}
@@ -53,6 +58,10 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 <p id="feedback" aria-live="polite"></p>
 <p><small>Mitte antippen: würfeln · Spieler antippen: gezielt auswählen</small></p>
 
+<button id="openSettings" aria-label="Einstellungen öffnen">⚙ Einstellungen</button>
+
+<div id="settings" class="panel" role="dialog" aria-label="Einstellungen" hidden>
+<div class="panel-head"><b>Einstellungen</b><button id="closeSettings" aria-label="Schließen">✕ Schließen</button></div>
 <details open><summary>OpenShock-Verbindung</summary>
 <p>API-Token (braucht <code>shockers.use</code> zum Auslösen):</p>
 <input id="osToken" type="password" autocomplete="off" style="width:90%">
@@ -67,7 +76,7 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 <p><small>„Test" schickt dem Gerät eine kurze Vibration (50 %, 1 s) – auch wenn „scharf" aus ist.</small></p>
 </details>
 
-<details><summary>Einstellungen</summary>
+<details><summary>Stärke, Dauer, Wahrscheinlichkeit</summary>
 <div class="dual"><div>Stärke: <b id="sLabel"></b></div>
 <div class="dual-track"><div class="dual-fill" id="sFill"></div><input type="range" id="lo" min="0" max="100" step="1" value="10" aria-label="Min. Stärke"><input type="range" id="hi" min="0" max="100" step="1" value="50" aria-label="Max. Stärke"></div></div>
 <div class="dual"><div>Dauer: <b id="dLabel"></b></div>
@@ -88,10 +97,11 @@ h1 small{font-size:14px;font-weight:normal;margin-left:6px}
 <button id="copyDebug">Rohdaten kopieren</button>
 </details>
 <p><small id="version">Party Roulette</small></p>
+</div>
 
 <script>
 'use strict';
-const VERSION = '1.0.6';
+const VERSION = '1.0.7';
 const API = 'https://api.openshock.app';
 const $ = id => document.getElementById(id);
 const MODES = [['Sound', 'Ton'], ['Vibrate', 'Vibration'], ['Shock', 'Schock']];
@@ -504,7 +514,15 @@ async function checkUpdate(manual) {
 }
 $('checkUpdate').onclick = () => checkUpdate(true);
 
+/* ---------- Einstellungen als eigene Ebene über dem Rad ---------- */
+function showSettings(on) { $('settings').hidden = !on; if (!on) { draw(); warnings(); } }
+$('openSettings').onclick = () => showSettings(true);
+$('closeSettings').onclick = () => showSettings(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden) showSettings(false) });
+
 draw(); roster(); warnings();
+// Ohne Token gibt es nichts zu spielen: dann gleich die Einstellungen zeigen
+if (!token()) showSettings(true);
 try { if (sessionStorage.getItem('roulette-armed') === '1') setArmed(true) } catch {}
 if (token()) loadDevices();
 checkUpdate(false);
