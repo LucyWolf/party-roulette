@@ -14,6 +14,17 @@ Unter [Releases](../../releases):
 | Windows | `…_x64-setup.exe` |
 | Android | `…_android.apk` (Installation aus unbekannten Quellen erlauben) |
 
+## Updates
+
+Die Versionsnummer steht oben neben dem Titel. Beim Start sucht die App nach einer neuen Fassung
+(oder per Knopf unter *Einstellungen*):
+
+- **Linux (AppImage) und Windows**: „Jetzt installieren" lädt das signierte Update, ersetzt das
+  Programm und startet es neu.
+- **Android**: „Neue App herunterladen" öffnet die neue APK im Browser; drüberinstallieren,
+  Einstellungen und Spieler bleiben erhalten.
+- Die `.deb`-Fassung aktualisiert sich nicht selbst – dafür die neue `.deb` installieren.
+
 ## Bedienung
 
 1. Im OpenShock-Konto einen API-Token mit der Berechtigung **`shockers.use`** anlegen.
@@ -41,8 +52,10 @@ zeigt, ob der Hub online ist; **Test** schickt einem Gerät eine kurze Vibration
 
 Tauri 2. Tag `vX.Y.Z` pushen (muss zu `package.json`, `src-tauri/Cargo.toml` und `VERSION` in
 `src/index.html` passen), der Workflow baut alle Fassungen und hängt sie ans Release.
-Die Android-Signatur kommt aus den Secrets `ANDROID_KEYSTORE` (base64) und
-`ANDROID_KEY_PASSWORD`.
+Secrets: `ANDROID_KEYSTORE` (base64) und `ANDROID_KEY_PASSWORD` für die APK,
+`TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` für die Update-Signatur.
+Geht einer dieser Schlüssel verloren, lassen sich vorhandene Installationen nicht mehr
+aktualisieren.
 
 ## Lizenz
 

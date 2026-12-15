@@ -16,3 +16,12 @@ tauri = { version = "2", features = [] }
 [profile.release]
 strip = true
 lto = true
+
+# Läuft auf allen Systemen: öffnet auf Android die Download-Seite eines Updates.
+[dependencies.tauri-plugin-opener]
+version = "2"
+
+# Selbst-Update gibt es nur am PC; Android installiert die neue APK über den Browser.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
